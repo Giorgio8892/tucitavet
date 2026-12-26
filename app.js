@@ -9,16 +9,17 @@ const fDate = (s) => { if (!s) return ''; const [y, m, d] = String(s).slice(0, 1
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const ago = (iso) => { if (!iso) return ''; const m = Math.round((Date.now() - new Date(iso)) / 60000); if (m < 1) return 'recién'; if (m < 60) return `hace ${m} min`; const h = Math.round(m / 60); if (h < 24) return `hace ${h} h`; const d = Math.round(h / 24); return d < 30 ? `hace ${d} día${d > 1 ? 's' : ''}` : fDate(iso.slice(0, 10)); };
 const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
-const monthsSince = (iso) => {
+const monthsSince = (iso, al) => {
   if (!iso) return null;
-  const b = new Date(iso + 'T12:00'), n = new Date();
-  if (isNaN(b)) return null;
+  const b = new Date(iso + 'T12:00'), n = al ? new Date(String(al).slice(0, 10) + 'T12:00') : new Date();
+  if (isNaN(b) || isNaN(n)) return null;
   let m = (n.getFullYear() - b.getFullYear()) * 12 + n.getMonth() - b.getMonth(); if (n.getDate() < b.getDate()) m--;
   return m < 0 ? null : m;
 };
-const ageOf = (p) => {
-  const m = monthsSince(p.fechaNac);
-  if (m == null) return p.edad || '';
+// sin fecha: edad de hoy. Con fecha: edad que tenía ese día
+const ageOf = (p, al) => {
+  const m = monthsSince(p.fechaNac, al);
+  if (m == null) return al ? '' : p.edad || '';
   const y = Math.floor(m / 12), r = m % 12;
   return (y ? y + (y === 1 ? ' año' : ' años') : '') + (y && r ? ' y ' : '') + (r || !y ? r + (r === 1 ? ' mes' : ' meses') : '') + (p.fechaAprox ? ' (aprox.)' : '');
 };
@@ -289,7 +290,7 @@ function renderPaciente() {
   const vacs = [...VAC.gen, ...(p.especie !== 'Canino' ? VAC.fel : []), ...(p.especie !== 'Felino' ? VAC.can : [])]
     .map(([k, l]) => { const v = p.vacunas?.[k] || {}; return kv(l, [v.aplicada, fDate(v.fecha)].filter(Boolean).join(' · ')); }).join('');
   $('#pDatos').innerHTML = `<h2>Reseña</h2>
-    <div class="kv">${kv('Edad', ageOf(p))}${kv('Fecha de nacimiento', fDate(p.fechaNac))}${kv('Sexo', p.sexo)}${kv('Raza', p.raza)}${kv('Color', p.color)}${kv('Marca / señas', p.marca)}${kv('Microchip', [p.microchip?.tiene, p.microchip?.numero].filter(Boolean).join(' · '))}${kv('Esterilizado', p.esterilizado)}</div>
+    <div class="kv">${kv('Edad hoy', ageOf(p))}${kv('Fecha de nacimiento', fDate(p.fechaNac))}${kv('Sexo', p.sexo)}${kv('Raza', p.raza)}${kv('Color', p.color)}${kv('Marca / señas', p.marca)}${kv('Microchip', [p.microchip?.tiene, p.microchip?.numero].filter(Boolean).join(' · '))}${kv('Esterilizado', p.esterilizado)}</div>
     <h2>Tutor</h2>
     <div class="kv">${kv('Nombre', p.tutor?.nombre)}${kv('RUT', p.tutor?.rut)}${kv('Correo', p.tutor?.email)}${kv('Contacto', p.tutor?.telefono)}<div style="grid-column:1/-1"><span>Dirección</span><b>${esc(p.tutor?.direccion) || '—'}</b></div></div>
     <h2>Vacunas y desparasitación</h2>
@@ -315,11 +316,12 @@ function renderHist(list) {
     const cons = CONST.filter(([key]) => k[key]).map(([key, l]) => `<div><span>${l}</span>${esc(k[key])}</div>`).join('');
     const trat = c.tratamientoPrevio?.si ? c.tratamientoPrevio.si + (c.tratamientoPrevio.cual ? ' — ' + c.tratamientoPrevio.cual : '') : '';
     const titulo = (c.motivo || c.prediagnosticos || c.anamnesisActual || 'Consulta').split('\n')[0].slice(0, 90);
+    const edadC = ageOf(pacById(c.pacienteId) || {}, c.fecha);
     const firma = `Registrado por ${who(c.creadoPor) || '—'}${c.creado ? ' el ' + fDate(c.creado.slice(0, 10)) : ''}${c.actualizadoPor && c.actualizado !== c.creado ? ` · editado por ${who(c.actualizadoPor)} ${ago(c.actualizado)}` : ''}`;
     return `<details class="hist" data-id="${esc(c.id)}" ${openSet.has(c.id) ? 'open' : ''}><summary>
       <span class="row" style="gap:8px"><b>${fDate(c.fecha)}</b><span class="tag ${isExt(c) ? 'ext' : ''}">${esc(c.tipo || 'Consulta')}</span><span>${esc(titulo)}</span></span>
-      <span class="muted small">${esc(medicoDe(c) || 'Sin médico asignado')}${k.peso ? ' · ' + esc(k.peso) + ' kg' : ''}${k.temp ? ' · ' + esc(k.temp) + ' °C' : ''}${c.proximoControl ? ' · Control ' + fDate(c.proximoControl) : ''}</span></summary>
-      <div class="hbody">${sec('Motivo de consulta', c.motivo)}${sec('Anamnesis remota', c.anamnesisRemota)}${sec('Anamnesis actual', c.anamnesisActual)}${sec('Dieta', dieta)}${sec('Enfermedades previas', c.enfermedadesPrevias)}${sec('Tratamiento para la enfermedad actual', trat)}${sec('Alergias', c.alergias)}
+      <span class="muted small">${esc(medicoDe(c) || 'Sin médico asignado')}${edadC ? ' · ' + esc(edadC) : ''}${k.peso ? ' · ' + esc(k.peso) + ' kg' : ''}${k.temp ? ' · ' + esc(k.temp) + ' °C' : ''}${c.proximoControl ? ' · Control ' + fDate(c.proximoControl) : ''}</span></summary>
+      <div class="hbody">${sec('Edad al momento de la atención', edadC)}${sec('Motivo de consulta', c.motivo)}${sec('Anamnesis remota', c.anamnesisRemota)}${sec('Anamnesis actual', c.anamnesisActual)}${sec('Dieta', dieta)}${sec('Enfermedades previas', c.enfermedadesPrevias)}${sec('Tratamiento para la enfermedad actual', trat)}${sec('Alergias', c.alergias)}
       ${cons ? `<div><h4>Constantes fisiológicas</h4><div class="cons">${cons}</div></div>` : ''}${sec('Examen físico', c.examenFisico)}${sec('Exámenes complementarios', c.examenesComplementarios)}${sec('Prediagnósticos', c.prediagnosticos)}${sec('Indicaciones', c.indicaciones)}${sec('Próximo control', fDate(c.proximoControl))}${sec(isExt(c) ? 'Atendido en' : 'Médico tratante', medicoDe(c))}
       <p class="muted small" data-firma>${esc(firma)}</p>
       <div class="row"><button class="b sm" data-act="edit">Editar</button><button class="b sm" data-act="receta">Receta</button><button class="b sm" data-act="print">Imprimir / PDF</button><button class="b sm" data-act="copy">Copiar como texto</button>${canDelete ? '<button class="b sm danger sp" data-act="del">Eliminar</button>' : ''}</div></div></details>`;
@@ -612,7 +614,7 @@ function htmlConsulta(c) {
   const trat = c.tratamientoPrevio?.si ? c.tratamientoPrevio.si + (c.tratamientoPrevio.cual ? ' — ' + c.tratamientoPrevio.cual : '') : '';
   const ps = (t, v) => v ? `<div class="pr-sec"><b>${t}</b><p>${esc(v)}</p></div>` : '';
   return `<div class="pr-con"><h2>${fDate(c.fecha)} · ${esc(c.tipo || 'Consulta')}${c.motivo ? ' · ' + esc(c.motivo) : ''}</h2>
-    ${ps('Anamnesis remota', c.anamnesisRemota)}${ps('Anamnesis actual', c.anamnesisActual)}${ps('Dieta', dieta)}${ps('Enfermedades previas', c.enfermedadesPrevias)}${ps('Tratamiento para la enfermedad actual', trat)}${ps('Alergias', c.alergias)}
+    ${ps('Edad al momento de la atención', ageOf(pacById(c.pacienteId) || {}, c.fecha))}${ps('Anamnesis remota', c.anamnesisRemota)}${ps('Anamnesis actual', c.anamnesisActual)}${ps('Dieta', dieta)}${ps('Enfermedades previas', c.enfermedadesPrevias)}${ps('Tratamiento para la enfermedad actual', trat)}${ps('Alergias', c.alergias)}
     ${ps('Constantes fisiológicas', cons)}${ps('Examen físico', c.examenFisico)}${ps('Exámenes complementarios', c.examenesComplementarios)}${ps('Prediagnósticos', c.prediagnosticos)}${ps('Indicaciones', c.indicaciones)}${ps('Próximo control', fDate(c.proximoControl))}
     ${ps(isExt(c) ? 'Atendido en' : 'Médico tratante', medicoDe(c))}</div>`;
 }
@@ -620,7 +622,7 @@ function imprimir(p, lista, conFirma) {
   const t = p.tutor || {}, row = (k, v) => `<tr><td class="k">${k}</td><td>${esc(v) || '—'}</td></tr>`;
   const ultimoMed = lista.length === 1 && !isExt(lista[0]) ? medicoDe(lista[0]) : '';
   $('#printArea').innerHTML = `<div class="pr-head"><img src="logo.png" alt=""><div><h1>${esc(clinicName())}</h1><div>Ficha clínica N° ${esc(p.numero)} · ${lista.length === 1 ? 'Atención del ' + fDate(lista[0].fecha) : 'Historial completo'}</div></div></div>
-    <table><tr><td style="width:50%;padding-right:12pt"><table>${row('Paciente', p.nombre)}${row('Especie / raza', [p.especie, p.raza].filter(Boolean).join(' / '))}${row('Sexo', [p.sexo, p.esterilizado === 'Sí' ? 'esterilizado/a' : ''].filter(Boolean).join(', '))}${row('Edad', ageOf(p))}${row('Microchip', p.microchip?.numero)}</table></td>
+    <table><tr><td style="width:50%;padding-right:12pt"><table>${row('Paciente', p.nombre)}${row('Especie / raza', [p.especie, p.raza].filter(Boolean).join(' / '))}${row('Sexo', [p.sexo, p.esterilizado === 'Sí' ? 'esterilizado/a' : ''].filter(Boolean).join(', '))}${row('Edad', lista.length === 1 ? ageOf(p, lista[0].fecha) : ageOf(p))}${row('Microchip', p.microchip?.numero)}</table></td>
     <td><table>${row('Tutor', t.nombre)}${row('RUT', t.rut)}${row('Teléfono', t.telefono)}${row('Correo', t.email)}${row('Dirección', t.direccion)}</table></td></tr></table>
     ${lista.map(htmlConsulta).join('') || '<p>Sin consultas registradas.</p>'}
     ${conFirma ? `<div class="pr-firma"><div>${esc(ultimoMed || 'Médico veterinario')}<br>Firma y timbre</div></div>` : ''}
@@ -1185,7 +1187,7 @@ function imprimirReceta(r) {
   const p = pacById(r.paciente_id) || {}, t = p.tutor || {}, d = r.datos || {}, m = equipo[r.medico_id] || {};
   const row = (k, v) => `<tr><td class="k">${k}</td><td>${esc(v) || '—'}</td></tr>`;
   $('#printArea').innerHTML = prHeader('RECETA MÉDICO VETERINARIA', `N° ${esc(String(r.numero))} · ${fDate(r.fecha)}`) +
-    `<table><tr><td style="width:50%;padding-right:12pt"><table>${row('Paciente', p.nombre)}${row('Especie / raza', [p.especie, p.raza].filter(Boolean).join(' / '))}${row('Edad', ageOf(p))}${row('Ficha N°', String(p.numero || ''))}</table></td><td><table>${row('Tutor', t.nombre)}${row('RUT', t.rut)}${row('Teléfono', t.telefono)}</table></td></tr></table>
+    `<table><tr><td style="width:50%;padding-right:12pt"><table>${row('Paciente', p.nombre)}${row('Especie / raza', [p.especie, p.raza].filter(Boolean).join(' / '))}${row('Edad', ageOf(p, r.fecha))}${row('Ficha N°', String(p.numero || ''))}</table></td><td><table>${row('Tutor', t.nombre)}${row('RUT', t.rut)}${row('Teléfono', t.telefono)}</table></td></tr></table>
     <h2>Rp.</h2><ol style="padding-left:16pt;margin:0">${(d.items || []).map((x) => `<li style="margin-bottom:8pt"><b>${esc(x.medicamento)}</b>${x.presentacion ? ' — ' + esc(x.presentacion) : ''}<br>${esc([x.dosis && 'Dosis: ' + x.dosis, x.via && 'Vía: ' + x.via, x.frecuencia, x.duracion && 'por ' + x.duracion].filter(Boolean).join(' · '))}</li>`).join('')}</ol>
     ${d.indicaciones ? `<h2>Indicaciones</h2><p style="white-space:pre-wrap;margin:0">${esc(d.indicaciones)}</p>` : ''}
     <div class="pr-firma"><div>${esc(m.nombre || 'Médico veterinario')}${m.registro ? '<br>' + esc(m.registro) : ''}<br>Firma y timbre</div></div>
