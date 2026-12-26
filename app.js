@@ -94,6 +94,7 @@ function show(v) {
   VIEWS.forEach((x) => $('#' + x).classList.toggle('hide', x !== v));
   document.body.classList.toggle('editing', EDITING.includes(v));
   const navFor = { vPaciente: 'vLista', vFormPac: 'vLista', vFormCon: 'vLista', vFormReceta: 'vLista', vFormCita: 'vAgenda', vFormProd: 'vInventario', vFormCot: 'vCotizaciones', vImport: 'vInventario' }[v] || v;
+  if (v === 'vPerfil') renderGoogle();
   if (v === 'vAgenda' && started) loadAgenda().then(() => { if (view === 'vAgenda') renderAgenda(); });
   $$('.nav').forEach((b) => b.classList.toggle('on', b.dataset.nav === navFor));
   $('#fab').classList.toggle('hide', !['vLista', 'vInicio', 'vTutores'].includes(v));
@@ -876,9 +877,12 @@ function openFormCita(c, pre = {}) {
   $('#fCitaTitle').textContent = c ? 'Editar cita' : 'Nueva cita';
   $('#citaEstadoL').classList.toggle('hide', !c);
   $('#btnDelCita').classList.toggle('hide', !c || !canDelete);
-  $('#citaAviso').classList.add('hide');
+  limpiarAviso();
   show('vFormCita');
 }
+// si cambia la hora o el médico, el aviso anterior ya no vale
+const limpiarAviso = () => { $('#citaAviso').classList.add('hide'); delete $('#citaAviso').dataset.ok; };
+['fecha', 'hora', 'duracion', 'medicoId'].forEach((k) => $(`#fCita [data-k="${k}"]`).addEventListener('change', limpiarAviso));
 $('#fCita').addEventListener('submit', async (e) => {
   e.preventDefault(); if (!ready()) return;
   const d = collect(e.target);
@@ -893,6 +897,9 @@ $('#fCita').addEventListener('submit', async (e) => {
     const { data } = await sb.from('citas').select('*').eq('medico_id', d.medicoId).gte('inicio', s0.toISOString()).lt('inicio', s1.toISOString());
     const choque = (data || []).find((x) => x.id !== editCita?.id && !['cancelada', 'no_asistio'].includes(x.estado) && new Date(x.inicio) < new Date(inicio.getTime() + dur * 60000) && new Date(new Date(x.inicio).getTime() + x.duracion_min * 60000) > inicio);
     if (choque) { const a = $('#citaAviso'); a.textContent = `${who(d.medicoId)} ya tiene una cita a las ${hhmm(new Date(choque.inicio))} (${datosCita(choque).mascota}). Presiona “Guardar cita” otra vez para agendar igual.`; a.classList.remove('hide'); a.dataset.ok = '1'; return; }
+    const abierta = editCita, oc = await gcalOcupado(d.medicoId, inicio, new Date(inicio.getTime() + dur * 60000));
+    if (view !== 'vFormCita' || editCita !== abierta) return;
+    if (oc) { const a = $('#citaAviso'); a.textContent = `${who(d.medicoId)} tiene ocupado de ${hhmm(new Date(oc.inicio))} a ${hhmm(new Date(oc.fin))} en su Google Calendar. Presiona “Guardar cita” otra vez para agendar igual.`; a.classList.remove('hide'); a.dataset.ok = '1'; return; }
   }
   delete $('#citaAviso').dataset.ok;
   const btn = e.target.querySelector('[type=submit]'); btn.disabled = true;
@@ -920,6 +927,53 @@ $('#btnDelCita').onclick = async () => {
   if (!editCita || !(await ask('Eliminar cita', 'La cita se borrará de la agenda. Si solo no vendrá, mejor márcala como Cancelada para dejar registro.'))) return;
   try { await q(sb.from('citas').delete().eq('id', editCita.id)); await reloadAll(); show('vAgenda'); toast('Cita eliminada'); } catch (err) { banner(errMsg(err)); }
 };
+
+/* ---------- Google Calendar ---------- */
+async function gcal(accion, datos = {}) {
+  const { data, error } = await sb.functions.invoke('google-calendar', { body: { accion, ...datos } });
+  if (error) { let m = ''; try { m = (await error.context.json()).error; } catch {} throw new Error(m || 'No se pudo conectar con Google Calendar.'); }
+  return data;
+}
+// Solo avisa: si Google no responde en 4 segundos, la cita se agenda normalmente
+async function gcalOcupado(medicoId, ini, fin) {
+  try {
+    const r = await Promise.race([gcal('ocupado', { medicoId, desde: ini.toISOString(), hasta: fin.toISOString() }), new Promise((ok) => setTimeout(ok, 4000))]);
+    return r?.ocupado?.[0] || null;
+  } catch { return null; }
+}
+let gInfo = null;
+async function renderGoogle() {
+  const card = $('#gcalCard'); if (!started) return;
+  try { gInfo = await gcal('estado'); } catch { gInfo = null; }
+  card.classList.toggle('hide', !gInfo?.clientId && !gInfo?.conectado); if (!gInfo) return;
+  $('#gcalEstado').textContent = gInfo.reconectar ? 'Google dejó de aceptar el permiso. Vuelve a conectar para seguir sincronizando.'
+    : gInfo.conectado ? `Conectado.${gInfo.ultimo ? ' Última actualización: ' + ago(gInfo.ultimo) + '.' : ''}` : 'Sin conectar.';
+  $('#gcalSi').textContent = gInfo.reconectar ? 'Volver a conectar' : 'Conectar mi Google Calendar';
+  $('#gcalSi').classList.toggle('hide', gInfo.conectado && !gInfo.reconectar); $('#gcalNo').classList.toggle('hide', !gInfo.conectado);
+}
+$('#gcalSi').onclick = () => {
+  if (!ready() || !gInfo?.clientId) return;
+  const state = crypto.randomUUID();
+  try { sessionStorage.setItem('gcalState', state); } catch { return toast('Tu navegador bloquea el almacenamiento necesario para conectar'); }
+  location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: gInfo.clientId, redirect_uri: gInfo.redirect, response_type: 'code', access_type: 'offline', prompt: 'consent', state,
+    scope: 'https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.freebusy' });
+};
+$('#gcalNo').onclick = async () => {
+  if (!(await ask('Desconectar Google Calendar', 'Se borrará de tu Google el calendario de citas de la clínica. Las citas de la app y tus otros calendarios no cambian.', 'Desconectar'))) return;
+  try { await gcal('desconectar'); toast('Google Calendar desconectado'); } catch (e) { banner(e.message); }
+  renderGoogle();
+};
+async function gcalVuelta() {
+  let v = null, st = null;
+  try { v = sessionStorage.getItem('gcalVuelta'); st = sessionStorage.getItem('gcalState'); sessionStorage.removeItem('gcalVuelta'); if (v !== null) sessionStorage.removeItem('gcalState'); } catch {}
+  if (v === null) return;
+  const p = new URLSearchParams(v);
+  if (!st || p.get('state') !== st) return banner('No se pudo comprobar la respuesta de Google. Intenta conectar otra vez.');
+  if (!p.get('code')) return toast('No se conectó Google Calendar');
+  toast('Conectando con Google…');
+  try { await gcal('conectar', { code: p.get('code') }); toast('Google Calendar conectado'); } catch (e) { banner(e.message); }
+  openPerfil();
+}
 
 /* ---------- Inventario ---------- */
 const bajo = (x) => x.activo && x.controla_stock && Number(x.stock) <= Number(x.stock_minimo) && Number(x.stock_minimo) > 0;
@@ -1560,6 +1614,7 @@ async function start2() {
   show('vInicio');
   try { await loadAll(); } catch (e) { banner(errMsg(e)); }
   refresh();
+  gcalVuelta();
   if (!rtChannel) {
     rtChannel = sb.channel('cambios')
       .on('postgres_changes', { event: '*', schema: CFG.SCHEMA || 'vet', table: 'pacientes' }, reloadSoon)

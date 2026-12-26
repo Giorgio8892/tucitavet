@@ -468,6 +468,12 @@ body.auth .authw{display:grid}
   <label class="f">N° de registro / RUT profesional (opcional)<input data-k="registro"></label>
   <div class="actions"><button type="button" class="b" id="perfilCancel">Cancelar</button><button type="button" class="b danger" id="btnSalir">Cerrar sesión</button><button class="b pri sp" type="submit">Guardar perfil</button></div>
 </form>
+<div class="card g hide" id="gcalCard" style="margin-top:16px"><h2>Google Calendar</h2>
+  <p class="muted" style="margin:0">Tus citas aparecerán en un calendario aparte dentro de tu Google, con la mascota, el motivo y la hora. Los cambios se hacen siempre en esta app.</p>
+  <p class="muted small" style="margin:0">Al agendarte, el equipo verá un aviso si tienes esa hora ocupada en tu calendario principal. Solo se ve el horario, nunca de qué se trata.</p>
+  <p style="margin:0" id="gcalEstado" role="status"></p>
+  <div class="row"><button type="button" class="b pri" id="gcalSi">Conectar mi Google Calendar</button><button type="button" class="b danger" id="gcalNo">Desconectar</button></div>
+</div>
 </section>
 
 <!-- FICHA PACIENTE -->
